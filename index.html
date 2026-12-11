@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shape Editor (WebGL)</title>
+    <style>
+        /* تنسيق الصفحة لتطابق الشكل الموجود في ملف المشروع */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #f9f8f6;
+            color: #222;
+            max-width: 620px;
+            margin: 20px auto;
+            padding: 0 15px;
+        }
+        h2 { margin-bottom: 5px; font-size: 1.4rem; }
+        .instructions {
+            font-size: 0.9rem;
+            color: #555;
+            margin-top: 0;
+            margin-bottom: 15px;
+            line-height: 1.4;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 550px;
+            background-color: #fcfbf9;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            cursor: crosshair;
+        }
+        .panel {
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 12px 15px;
+            margin-top: 12px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+        }
+        .group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .label {
+            font-weight: 600;
+            font-size: 0.95rem;
+            margin-right: 4px;
+        }
+        button {
+            padding: 6px 14px;
+            border: 1px solid #ccc;
+            background: #f4f2ee;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: all 0.15s;
+        }
+        button:hover { background: #e8e5df; }
+        button.active {
+            background: #1a66d9;
+            color: white;
+            border-color: #1a66d9;
+        }
+        .color-btn {
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            padding: 0;
+            position: relative;
+        }
+        .color-btn.active {
+            box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1a66d9;
+        }
+        .status-bar {
+            margin-top: 12px;
+            font-family: monospace;
+            font-size: 0.9rem;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Shape Editor (WebGL)</h2>
+    <p class="instructions">
+        Click an empty spot to add a shape, or click a shape to select and drag it. Keyboard: arrows to move, Q and E to rotate, + and - to scale, Tab to change the selected shape, Delete to remove it.
+    </p>
+
+    <!-- لوحة الرسم الخاصة بـ WebGL -->
+    <canvas id="glCanvas" width="600" height="550"></canvas>
+
+    <!-- لوحة اختيار نوع الشكل واللون -->
+    <div class="panel">
+        <div class="group">
+            <span class="label">Shape</span>
+            <button id="btnTriangle" class="active">Triangle</button>
+            <button id="btnSquare">Square</button>
+        </div>
+        <div class="group" style="margin-left: 10px;">
+            <span class="label">Color</span>
+            <button class="color-btn active" data-color="0.88,0.18,0.18,1" style="background:#e02e2e;"></button>
+            <button class="color-btn" data-color="0.18,0.65,0.28,1" style="background:#2ea647;"></button>
+            <button class="color-btn" data-color="0.11,0.48,0.85,1" style="background:#1c7ad9;"></button>
+            <button class="color-btn" data-color="0.93,0.55,0.0,1" style="background:#ed8c00;"></button>
+            <button class="color-btn" data-color="0.65,0.22,0.75,1" style="background:#a638bf;"></button>
+            <button class="color-btn" data-color="0.22,0.24,0.26,1" style="background:#383d42;"></button>
+        </div>
+    </div>
+
+    <!-- لوحة التحويلات الهندسية (تحريك، تدوير، تكبير، حذف) -->
+    <div class="panel">
+        <div class="group">
+            <span class="label">Move</span>
+            <button id="btnLeft">◀</button>
+            <button id="btnRight">▶</button>
+            <button id="btnUp">▲</button>
+            <button id="btnDown">▼</button>
+        </div>
+        <div class="group">
+            <span class="label">Rotate</span>
+            <button id="btnRotLeft">↺</button>
+            <button id="btnRotRight">↻</button>
+        </div>
+        <div class="group">
+            <span class="label">Scale</span>
+            <button id="btnScaleUp">+</button>
+            <button id="btnScaleDown">-</button>
+        </div>
+        <div class="group" style="width: 100%; margin-top: 4px;">
+            <button id="btnDelete">Delete</button>
+            <button id="btnClear">Clear all</button>
+        </div>
+    </div>
+
+    <!-- شريط الحالة السفلي لعرض إحداثيات وزاوية وحجم الشكل المحدد -->
+    <div id="statusBar" class="status-bar">No shapes yet: click on the canvas.</div>
+
+    <script>
+        // ==========================================
+        // 1. تهيئة بيئة WebGL والـ Shaders
+        // ==========================================
+        const canvas = document.getElementById('glCanvas');
+        const gl = canvas.getContext('webgl');
+
+        if (!gl) {
+            alert('متصفحك لا يدعم WebGL');
+        }
+
+        // كود Vertex Shader: يستقبل إحداثيات النقطة ومصفوفة التحويل (uModelMatrix) ويضربهما معاً
+        const vsSource = `
+            attribute vec2 aPosition;
+            uniform mat4 uModelMatrix;
+            void main() {
+                gl_Position = uModelMatrix * vec4(aPosition, 0.0, 1.0);
+            }
+        `;
+
+        // كود Fragment Shader: يستقبل اللون (uColor) ويلون به الشكل
+        const fsSource = `
+            precision mediump float;
+            uniform vec4 uColor;
+            void main() {
+                gl_FragColor = uColor;
+            }
+        `;
+
+        // دالة مساعدة لترجمة وتجميع الـ Shader
+        function compileShader(type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error(gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        // إنشاء البرنامج وربط الـ Shaders ببعض
+        const vertexShader = compileShader(gl.VERTEX_SHADER, vsSource);
+        const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fsSource);
+        const program = gl.createProgram();
+        gl.attachShader(program, vertexShader);
+        gl.attachShader(program, fragmentShader);
+        gl.linkProgram(program);
+        gl.useProgram(program);
+
+        // جلب مواقع المتغيرات في الـ Shaders لإرسال البيانات إليها لاحقاً
+        const aPositionLoc = gl.getAttribLocation(program, 'aPosition');
+        const uModelMatrixLoc = gl.getUniformLocation(program, 'uModelMatrix');
+        const uColorLoc = gl.getUniformLocation(program, 'uColor');
+        gl.enableVertexAttribArray(aPositionLoc);
+
+        // ==========================================
+        // 2. إنشاء الـ Buffers (Buffer واحد لكل نوع شكل كما هو مطلوب)
+        // ==========================================
+        
+        // نقاط المثلث باستخدام TRIANGLE_FAN (تبدأ من المنتصف 0,0 ثم الرؤوس الخارجية)
+        const r = 0.14; // نصف القطر الأساسي للشكل
+        const triangleVertices = new Float32Array([
+            0.0, 0.0,                       // V0: نقطة المنتصف
+            0.0, r,                         // V1: الرأس العلوي
+            -r * Math.cos(Math.PI/6), -r * Math.sin(Math.PI/6), // V2: أسفل اليسار
+            r * Math.cos(Math.PI/6), -r * Math.sin(Math.PI/6),  // V3: أسفل اليمين
+            0.0, r                          // V4: إغلاق الشكل بالعودة لـ V1
+        ]);
+
+        const triangleBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, triangleBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, triangleVertices, gl.STATIC_DRAW);
+
+        // نقاط المربع باستخدام TRIANGLE_FAN (تبدأ من المنتصف 0,0 ثم الزوايا الأربع)
+        const s = 0.11; // نصف طول ضلع المربع
+        const squareVertices = new Float32Array([
+            0.0, 0.0,   // V0: المنتصف
+            -s,  s,     // V1: أعلى اليسار
+            -s, -s,     // V2: أسفل اليسار
+             s, -s,     // V3: أسفل اليمين
+             s,  s,     // V4: أعلى اليمين
+            -s,  s      // V5: إغلاق الشكل بالعودة لـ V1
+        ]);
+
+        const squareBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, squareBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, squareVertices, gl.STATIC_DRAW);
+
+        // ==========================================
+        // 3. إدارة حالة التطبيق (Application State)
+        // ==========================================
+        let shapes = []; // مصفوفة لتخزين كل الأشكال المرسومة على الشاشة
+        let selectedIndex = -1; // رقم الشكل المحدد حالياً (-1 يعني لا يوجد تحديد)
+        let currentShapeType = 'triangle'; // نوع الشكل المختار للإضافة
+        let currentColor = [0.88, 0.18, 0.18, 1.0]; // اللون الافتراضي (أحمر)
+
+        // متغيرات خاصة بسحب الأشكال بالماوس (Dragging)
+        let isDragging = false;
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+
+        // ==========================================
+        // 4. دوال المصفوفات للتحويلات الهندسية (Model Matrix)
+        // ==========================================
+        // بناء مصفوفة 4x4 تجمع: التحريك (Translation) * التدوير (Rotation) * التكبير (Scale)
+        function createModelMatrix(tx, ty, angleDeg, scale) {
+            const rad = angleDeg * Math.PI / 180;
+            const c = Math.cos(rad);
+            const s = Math.sin(rad);
+
+            // WebGL يقرأ المصفوفات بالأعمدة (Column-major order)
+            return new Float32Array([
+                c * scale,  s * scale, 0, 0,
+               -s * scale,  c * scale, 0, 0,
+                0,          0,         1, 0,
+                tx,         ty,        0, 1
+            ]);
+        }
+
+        // ==========================================
+        // 5. دالة الرسم الرئيسية (Render Loop)
+        // ==========================================
+        function render() {
+            // مسح الشاشة بلون الخلفية
+            gl.clearColor(0.988, 0.984, 0.976, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+
+            // المرور على جميع الأشكال المخزنة ورسمها واحداً تلو الآخر
+            shapes.forEach((shape, index) => {
+                // اختيار الـ Buffer المناسب لنوع الشكل (إعادة استخدام نفس الـ Buffer)
+                if (shape.type === 'triangle') {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, triangleBuffer);
+                    gl.vertexAttribPointer(aPositionLoc, 2, gl.FLOAT, false, 0, 0);
+                } else {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, squareBuffer);
+                    gl.vertexAttribPointer(aPositionLoc, 2, gl.FLOAT, false, 0, 0);
+                }
+
+                const vertexCount = shape.type === 'triangle' ? 5 : 6;
+
+                // 1. إذا كان الشكل هو المحدد حالياً، نرسم خلفه نسخة أكبر قليلاً باللون الأسود لعمل إطار (Highlight)
+                if (index === selectedIndex) {
+                    const outlineMatrix = createModelMatrix(shape.x, shape.y, shape.rotation, shape.scale * 1.12);
+                    gl.uniformMatrix4fv(uModelMatrixLoc, false, outlineMatrix);
+                    gl.uniform4fv(uColorLoc, [0.1, 0.1, 0.1, 1.0]); // لون الإطار الأسود
+                    gl.drawArrays(gl.TRIANGLE_FAN, 0, vertexCount);
+                }
+
+                // 2. رسم الشكل الأصلي بلونه ومصفوفة التحويل الخاصة به
+                const modelMatrix = createModelMatrix(shape.x, shape.y, shape.rotation, shape.scale);
+                gl.uniformMatrix4fv(uModelMatrixLoc, false, modelMatrix);
+                gl.uniform4fv(uColorLoc, shape.color);
+                gl.drawArrays(gl.TRIANGLE_FAN, 0, vertexCount);
+            });
+
+            updateStatusBar();
+        }
+
+        // تحديث الشريط السفلي بمعلومات الشكل المحدد
+        function updateStatusBar() {
+            const status = document.getElementById('statusBar');
+            if (shapes.length === 0) {
+                status.textContent = 'No shapes yet: click on the canvas.';
+            } else if (selectedIndex === -1) {
+                status.textContent = 'Click a shape to select it.';
+            } else {
+                const s = shapes[selectedIndex];
+                status.textContent = `translate = (${s.x.toFixed(2)}, ${s.y.toFixed(2)})    rotate = ${s.rotation}°    scale = ${s.scale.toFixed(2)}`;
+            }
+        }
+
+        // ==========================================
+        // 6. تحويل إحداثيات الماوس والتفاعل معها
+        // ==========================================
+        // تحويل إحداثيات البكسل (0 إلى Width) إلى إحداثيات WebGL (-1 إلى +1)
+        function getWebGLCoords(event) {
+            const rect = canvas.getBoundingClientRect();
+            const pixelX = event.clientX - rect.left;
+            const pixelY = event.clientY - rect.top;
+
+            const webglX = (pixelX / rect.width) * 2 - 1;
+            const webglY = -((pixelY / rect.height) * 2 - 1); // نعكس محور Y لأن WebGL يبدأ من الأسفل للأعلى
+            return { x: webglX, y: webglY };
+        }
+
+        // دالة للتحقق مما إذا كانت ضغطة الماوس وقعت داخل شكل معين (Hit Detection)
+        function isPointInShape(px, py, shape) {
+            const dx = px - shape.x;
+            const dy = py - shape.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const hitRadius = (shape.type === 'triangle' ? 0.12 : 0.13) * shape.scale;
+            return dist <= hitRadius;
+        }
+
+        // عند الضغط بالماوس على اللوحة
+        canvas.addEventListener('mousedown', (e) => {
+            const pos = getWebGLCoords(e);
+            
+            // البحث من الأعلى للأسفل (من أحدث شكل لأقدم شكل) لمعرفة هل ضغطنا على شكل موجود
+            let clickedShapeIndex = -1;
+            for (let i = shapes.length - 1; i >= 0; i--) {
+                if (isPointInShape(pos.x, pos.y, shapes[i])) {
+                    clickedShapeIndex = i;
+                    break;
+                }
+            }
+
+            if (clickedShapeIndex !== -1) {
+                // تم الضغط على شكل موجود -> تحديده وتفعيل السحب
+                selectedIndex = clickedShapeIndex;
+                isDragging = true;
+                dragOffsetX = pos.x - shapes[selectedIndex].x;
+                dragOffsetY = pos.y - shapes[selectedIndex].y;
+                syncUIWithSelectedShape();
+            } else {
+                // تم الضغط في مكان فارغ -> إضافة شكل جديد وتحديده
+                const newShape = {
+                    type: currentShapeType,
+                    x: pos.x,
+                    y: pos.y,
+                    rotation: 0,
+                    scale: 1.0,
+                    color: [...currentColor]
+                };
+                shapes.push(newShape);
+                selectedIndex = shapes.length - 1;
+                isDragging = true;
+                dragOffsetX = 0;
+                dragOffsetY = 0;
+            }
+            render();
+        });
+
+        // عند تحريك الماوس (لسحب الشكل المحدد)
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDragging || selectedIndex === -1) return;
+            const pos = getWebGLCoords(e);
+            shapes[selectedIndex].x = pos.x - dragOffsetX;
+            shapes[selectedIndex].y = pos.y - dragOffsetY;
+            render();
+        });
+
+        // عند إفلات زر الماوس
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        // ==========================================
+        // 7. ربط أزرار الواجهة واختصارات الكيبورد
+        // ==========================================
+        const btnTriangle = document.getElementById('btnTriangle');
+        const btnSquare = document.getElementById('btnSquare');
+
+        btnTriangle.onclick = () => {
+            currentShapeType = 'triangle';
+            btnTriangle.classList.add('active');
+            btnSquare.classList.remove('active');
+        };
+
+        btnSquare.onclick = () => {
+            currentShapeType = 'square';
+            btnSquare.classList.add('active');
+            btnTriangle.classList.remove('active');
+        };
+
+        // أزرار الألوان
+        const colorBtns = document.querySelectorAll('.color-btn');
+        colorBtns.forEach(btn => {
+            btn.onclick = () => {
+                colorBtns.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentColor = btn.dataset.color.split(',').map(Number);
+
+                // إذا كان هناك شكل محدد، نغير لونه فوراً
+                if (selectedIndex !== -1) {
+                    shapes[selectedIndex].color = [...currentColor];
+                    render();
+                }
+            };
+        });
+
+        // تحديث زر اللون النشط ليطابق لون الشكل المحدد
+        function syncUIWithSelectedShape() {
+            if (selectedIndex === -1) return;
+            const selColor = shapes[selectedIndex].color.join(',');
+            colorBtns.forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.color === selColor);
+            });
+        }
+
+        // دوال التحويلات الهندسية
+        function moveSelected(dx, dy) {
+            if (selectedIndex === -1) return;
+            shapes[selectedIndex].x += dx;
+            shapes[selectedIndex].y += dy;
+            render();
+        }
+
+        function rotateSelected(dAngle) {
+            if (selectedIndex === -1) return;
+            shapes[selectedIndex].rotation = (shapes[selectedIndex].rotation + dAngle) % 360;
+            render();
+        }
+
+        function scaleSelected(factor) {
+            if (selectedIndex === -1) return;
+            shapes[selectedIndex].scale = Math.max(0.2, Math.min(4.0, shapes[selectedIndex].scale * factor));
+            render();
+        }
+
+        function deleteSelected() {
+            if (selectedIndex === -1) return;
+            shapes.splice(selectedIndex, 1);
+            selectedIndex = shapes.length > 0 ? shapes.length - 1 : -1;
+            render();
+        }
+
+        // ربط أزرار الشاشة
+        document.getElementById('btnLeft').onclick = () => moveSelected(-0.05, 0);
+        document.getElementById('btnRight').onclick = () => moveSelected(0.05, 0);
+        document.getElementById('btnUp').onclick = () => moveSelected(0, 0.05);
+        document.getElementById('btnDown').onclick = () => moveSelected(0, -0.05);
+        document.getElementById('btnRotLeft').onclick = () => rotateSelected(15);
+        document.getElementById('btnRotRight').onclick = () => rotateSelected(-15);
+        document.getElementById('btnScaleUp').onclick = () => scaleSelected(1.15);
+        document.getElementById('btnScaleDown').onclick = () => scaleSelected(0.85);
+        document.getElementById('btnDelete').onclick = deleteSelected;
+        document.getElementById('btnClear').onclick = () => {
+            shapes = [];
+            selectedIndex = -1;
+            render();
+        };
+
+        // ربط اختصارات الكيبورد المطلوبة في الوصف
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab') {
+                e.preventDefault(); // منع المتصفح من التنقل بين الأزرار
+                if (shapes.length > 0) {
+                    selectedIndex = (selectedIndex + 1) % shapes.length;
+                    syncUIWithSelectedShape();
+                    render();
+                }
+            } else if (e.key === 'ArrowLeft') {
+                e.preventDefault(); moveSelected(-0.05, 0);
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault(); moveSelected(0.05, 0);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault(); moveSelected(0, 0.05);
+            } else if (e.key === 'ArrowDown') {
+                e.preventDefault(); moveSelected(0, -0.05);
+            } else if (e.key === 'q' || e.key === 'Q') {
+                rotateSelected(15);
+            } else if (e.key === 'e' || e.key === 'E') {
+                rotateSelected(-15);
+            } else if (e.key === '+' || e.key === '=') {
+                scaleSelected(1.15);
+            } else if (e.key === '-' || e.key === '_') {
+                scaleSelected(0.85);
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                deleteSelected();
+            }
+        });
+
+        // أول رسم للشاشة عند فتح الصفحة
+        render();
+    </script>
+</body>
+</html>
